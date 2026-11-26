@@ -159,6 +159,44 @@ export async function ingestAllFeeds(): Promise<IngestionResult> {
 
 let cronJob: cron.ScheduledTask | null = null;
 
+export async function reindexExistingArticles(): Promise<void> {
+  const batchSize = 20;
+  let skip = 0;
+
+  while (true) {
+    const articles = await prisma.article.findMany({
+      skip,
+      take: batchSize,
+      orderBy: { createdAt: "asc" }
+    });
+
+    if (articles.length === 0) break;
+
+    for (const article of articles) {
+      try {
+        await axios.post(
+          `${NLP_WORKER_URL}/process-article`,
+          {
+            id: article.id,
+            title: article.title,
+            content: article.content || article.title,
+            source: article.source,
+            published_at: article.publishedAt.toISOString(),
+            url: article.url
+          },
+          { timeout: 30000 }
+        );
+      } catch (error) {
+        process.stderr.write(
+          `Failed to reindex article ${article.id}: ${error}\n`
+        );
+      }
+    }
+
+    skip += articles.length;
+  }
+}
+
 export function startIngestionScheduler(cronExpression: string = "*/30 * * * *"): void {
   if (cronJob) {
     cronJob.stop();
